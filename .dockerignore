@@ -1,0 +1,9 @@
+.git
+.github
+database
+docs
+backend/vendor
+backend/tests
+backend/logs/*.log
+backend/config/config.php
+.env

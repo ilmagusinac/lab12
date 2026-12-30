@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Lab 12 – checker</title>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/2.1.4/toastr.min.css" rel="stylesheet">
+<style>
+  body { font-family: Menlo, Consolas, monospace; font-size: 14px; background: #111827; color: #e5e7eb; padding: 1.5rem; }
+  .ok { color: #34d399; } .wrong { color: #f87171; } h1 { font-size: 16px; color: #c4b5fd; } #fixture { position: absolute; left: -10000px; top: 0; width: 900px; }
+</style>
+</head>
+<body>
+<!--
+  Lab 12 – checker for Tasks 1 to 5.  DO NOT CHANGE THIS FILE.
+  1. Start the server in the week-12 folder:   php -S localhost:8000 server.php
+  2. Open http://localhost:8000/frontend/test_tasks.html
+  The page logs in with the test accounts by itself (admin@campusevents.ba and lana@campusevents.ba), loads YOUR
+  validation.js, controller and view, fills the form with wrong and correct values, renders announcements with HTML
+  inside and reads the response headers of the backend.
+  Everything it creates in the database (one club, announcements) is deleted again. Afterwards it logs you out.
+-->
+<h1>Lab 12 – checker</h1>
+<pre id="out">Running...
+</pre>
+<div id="fixture"></div>
+
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/2.1.4/toastr.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery.blockUI/2.70/jquery.blockUI.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jquery-validate/1.19.5/jquery.validate.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/rest-client.js"></script>
+<script src="js/utils.js"></script>
+<script src="js/validation.js"></script>
+<script src="js/services/club-service.js"></script>
+<script src="js/services/announcement-service.js"></script>
+<script src="js/controllers/announcements-controller.js"></script>
+<script>
+(async function () {
+  const out = document.getElementById("out");
+  out.textContent = "";
+  let ok = 0, all = 0;
+  const escape = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const print = html => out.innerHTML += html;
+  const line = (label, actual, expected) => {
+    all++;
+    actual = String(actual);
+    const good = actual === String(expected);
+    if (good) ok++;
+    print(escape((label + " ").padEnd(72, ".")) + " " + escape(actual) +
+      (good ? '  <span class="ok">OK</span>' : '  <span class="wrong">WRONG (expected: ' + escape(expected) + ")</span>") + "\n");
+  };
+  const title = text => print("\n=== " + text + " ===\n");
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (condition, ms = 4000) => { for (let t = 0; t < ms; t += 50) { if (condition()) return true; await wait(50); } return condition(); };
+  const tryRun = (name, fn) => { try { fn(); return true; } catch (e) { print('<span class="wrong">' + escape(name) + " crashed: " + escape(e.message) + "</span>\n"); return false; } };
+  const get = name => { try { return eval(name); } catch (e) { return undefined; } };
+
+  const source = async path => {
+    const r = await new Promise(resolve => $.ajax({ url: path + "?" + Date.now(), dataType: "text", complete: xhr => resolve({ status: xhr.status, text: xhr.responseText }) }));
+    return r.status === 200 ? r.text : null;
+  };
+  const code = text => text === null ? "" : text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'\\])\/\/.*$/gm, "$1");
+
+  /** A request WITHOUT RestClient – the checker's own calls (with the response headers). */
+  const api = (method, url, token, body) => new Promise(resolve => {
+    $.ajax({
+      url: Constants.API_BASE_URL + url, type: method, contentType: "application/json", dataType: "json",
+      data: body ? JSON.stringify(body) : undefined,
+      headers: token ? { Authorization: "Bearer " + token } : {},
+      complete: xhr => resolve({ status: xhr.status, body: xhr.responseJSON, header: name => xhr.getResponseHeader(name) })
+    });
+  });
+
+  // ---------- logins ----------
+  const login = async (email, password) => (await api("POST", "auth/login", null, { email, password })).body;
+  const admin = await login("admin@campusevents.ba", "Admin123!");
+  const lana = await login("lana@campusevents.ba", "Student123!");
+  if (!admin || !admin.token || !lana || !lana.token) {
+    print('<span class="wrong">Login with the test accounts failed – is the server running and are database/campusevents.sql and announcements.sql imported?</span>\n');
+    return;
+  }
+  const as = who => Auth.saveToken(who.token);
+  const TITLE = "Lab 12 checker";
+  const CLUB = '<img src=x onerror="window.xss12=1">Lab 12 checker';
+  const cleanup = async () => {
+    const board = (await api("GET", "announcements")).body || [];
+    for (const a of board.filter(a => String(a.title).startsWith(TITLE))) await api("DELETE", "announcements/" + a.id, admin.token);
+    const clubs = (await api("GET", "clubs", admin.token)).body || [];
+    for (const c of clubs.filter(c => String(c.name).includes(TITLE))) await api("DELETE", "clubs/" + c.id, admin.token);
+  };
+  await cleanup();
+  const V = get("Validation");
+  const C = get("AnnouncementsController");
+  const ctrl = code(await source("js/controllers/announcements-controller.js"));
+
+  /* ================= Task 1 ================= */
+  title("Task 1 – setup: the validation of the lecture");
+  line("backend: GET announcements", (await api("GET", "announcements")).status, 200);
+  line("jquery.validate.min.js is loaded ($.validator)", typeof $.validator, "function");
+  line("js/validation.js is loaded (Validation.attach)", V && typeof V.attach === "function" ? "yes" : "no", "yes");
+  const FORMS = ["login", "register", "event", "club", "category", "user", "registration", "review", "profile"];
+  line("Validation.RULES of the lecture", V && V.RULES ? FORMS.filter(f => V.RULES[f]).length + " of 9" : "0 of 9", "9 of 9");
+  line('Utils.escape("<b>Tom & Jerry</b>")', typeof Utils.escape === "function" ? Utils.escape("<b>Tom & Jerry</b>") : "missing", "&lt;b&gt;Tom &amp; Jerry&lt;/b&gt;");
+
+  /* ================= Task 2 ================= */
+  title("Task 2 – the announcement form is validated in the browser");
+  const R = V && V.RULES ? V.RULES.announcement : undefined;
+  line("Validation.RULES.announcement", R && typeof R === "object" ? Object.keys(R).sort().join(", ") || "{} (empty)" : "missing", "body, club_id, title");
+  line("announcements-controller.js  its own .on(\"submit\") handler", /\.on\(\s*["']submit["']/.test(ctrl) ? "yes" : "no", "no");
+  let v = null;
+  const block = { block: 0, unblock: 0 };
+  const realBlock = Utils.block, realUnblock = Utils.unblock;
+  const AS = get("AnnouncementService");
+  const realCreate = AS ? AS.create : null;
+  const sent = [];
+  let answer = "success";
+  if (!C || !AS) {
+    print('<span class="wrong">AnnouncementsController or AnnouncementService is not defined – a file is missing or has a syntax error (F12 → Console).</span>\n');
+  } else {
+    as(lana);
+    await new Promise(resolve => $("#fixture").load("views/announcements.html", resolve));
+    const realLoad = C.load;
+    C.load = () => {};
+    tryRun("init()", () => C.init());
+    await until(() => $("#announcement-form-club option").length > 0, 3000);
+    v = $("#announcement-form").data("validator") || null;
+    line("init(): jQuery Validation is attached to #announcement-form", v ? "yes" : "no", "yes");
+
+    Utils.block = () => { block.block++; };
+    Utils.unblock = () => { block.unblock++; };
+    AS.create = function (data, onSuccess, onError) {
+      sent.push(data);
+      if (answer === "success") onSuccess({ id: 0 }); else onError("The selected club does not exist.");
+    };
+    const fill = (club, t, b) => { $("#announcement-form-club").val(club); $("#announcement-title").val(t); $("#announcement-body").val(b); };
+    // the empty form
+    fill("", "", "");
+    $("#announcement-form").trigger("submit");
+    await wait(150);
+    line("the empty form: requests sent", sent.length, 0);
+    line("the empty form: fields marked red (.is-invalid)", $("#announcement-form .is-invalid").length, 3);
+    // one field at a time
+    const check = (label, sel, name, value, expected) => {
+      $(sel).val(value);
+      const vv = $("#announcement-form").data("validator");
+      line(label, vv ? (vv.element(sel) ? "valid" : vv.errorMap[name]) : "no validator", expected);
+    };
+    check('title "Hi"', "#announcement-title", "title", "Hi", "Please enter at least 3 characters.");
+    check("title with 151 characters", "#announcement-title", "title", "x".repeat(151), "Please enter no more than 150 characters.");
+    check('title "Exam week"', "#announcement-title", "title", "Exam week", "valid");
+    check('body "Too short"', "#announcement-body", "body", "Too short", "Please enter at least 10 characters.");
+    check("body with 2001 characters", "#announcement-body", "body", "y".repeat(2001), "Please enter no more than 2000 characters.");
+    // a valid form, the server answers 201
+    fill($("#announcement-form-club option").first().val(), TITLE, "Created by test_tasks.html");
+    block.block = block.unblock = 0;
+    answer = "success";
+    $("#announcement-form").trigger("submit");
+    await wait(150);
+    line("a valid form: AnnouncementService.create() called", sent.length + (sent.length === 1 ? " time" : " times"), "1 time");
+    line("a valid form: the data", sent.length ? Object.keys(sent[0]).sort().join(", ") : "–", "body, club_id, is_pinned, title");
+    line("2.3 after success: #announcement-title is empty", JSON.stringify($("#announcement-title").val()), '""');
+    line('2.3 save() uses Validation.reset("#announcement-form")', /Validation\.reset\(\s*["']#announcement-form["']\s*\)/.test(ctrl) ? "yes" : "no", "yes");
+    line("2.4 success: Utils.block() / Utils.unblock() calls", block.block + " / " + block.unblock, "1 / 1");
+    // a valid form, the server answers 400
+    fill($("#announcement-form-club option").first().val(), TITLE, "Created by test_tasks.html");
+    block.block = block.unblock = 0;
+    answer = "error";
+    $("#announcement-form").trigger("submit");
+    await wait(150);
+    line("2.4 error: Utils.block() / Utils.unblock() calls", block.block + " / " + block.unblock, "1 / 1");
+    line("2.4 error: the server message is shown", $("#announcement-form-error").text(), "The selected club does not exist.");
+    AS.create = realCreate;
+    Utils.block = realBlock; Utils.unblock = realUnblock;
+    C.load = realLoad;
+  }
+
+  /* ================= Task 3 ================= */
+  title("Task 3 – the custom rule noHtml");
+  line("$.validator.methods.noHtml", typeof $.validator.methods.noHtml, "function");
+  line("RULES.announcement: noHtml for title and body", R ? ["title", "body"].filter(f => R[f] && R[f].noHtml).join(" + ") || "none" : "none", "title + body");
+  if (v) {
+    const check = (label, sel, name, value, expected) => {
+      $(sel).val(value);
+      line(label, v.element(sel) ? "valid" : v.errorMap[name], expected);
+    };
+    check('title "Party <b>tonight</b>"', "#announcement-title", "title", "Party <b>tonight</b>", "The text must not contain HTML.");
+    check('body "<script>alert(1)<\/script> see you"', "#announcement-body", "body", "<script>alert(1)<\/script> see you", "The text must not contain HTML.");
+    check('title "Tom & Jerry night"', "#announcement-title", "title", "Tom & Jerry night", "valid");
+  }
+
+  /* ================= Task 4 ================= */
+  title("Task 4 – every value from the API is escaped");
+  if (C && typeof C.card === "function") {
+    const a = { id: 1, club_id: 1, user_id: 0, is_pinned: 0, created_at: "2026-12-14 10:00:00",
+      club_name: "<i>Chess</i> club", title: "<b>Big</b> news", body: '<img src=x onerror="window.xss12card=1"> see you', author: "<u>Lana</u> Kovac" };
+    as(lana);
+    let $card = $();
+    tryRun("card()", () => { $card = $("<div>").html(C.card(a)); });
+    await wait(200);
+    line("4.1 card(): the club name is shown as text", $card.find(".badge").last().text() === a.club_name ? "yes" : "no", "yes");
+    line("4.1 card(): the title is shown as text", $card.find(".card-title").text() === a.title ? "yes" : "no", "yes");
+    line("4.1 card(): the body is shown as text", $card.find(".card-text").text() === a.body ? "yes" : "no", "yes");
+    line("4.1 card(): the author is shown as text", $card.find("small.text-muted").text().startsWith(a.author) ? "yes" : "no", "yes");
+    line("4.1 card(): the onerror in the body did not run", window.xss12card ? "it ran" : "no", "no");
+
+    // a club with HTML in its name – the backend allows it (only announcements reject < >)
+    const club = await api("POST", "clubs", admin.token, { name: CLUB });
+    const clubId = club.body && club.body.id;
+    if (!clubId) {
+      line("the checker creates a club with HTML in its name", "status " + club.status, "status 201");
+    } else {
+      await new Promise(resolve => $("#fixture").load("views/announcements.html", resolve));
+      $("#announcement-club").empty();
+      tryRun("loadClubs()", () => C.loadClubs());
+      await until(() => $("#announcement-club option").length > 1, 3000);
+      line("4.2 loadClubs(): the option shows the name as text", $("#announcement-club option").filter((i, o) => $(o).text() === CLUB).length ? "yes" : "no", "yes");
+      await api("POST", "announcements", admin.token, { club_id: clubId, title: TITLE + " (xss)", body: "Created by test_tasks.html" });
+      as(admin);
+      const board = (await api("GET", "announcements")).body || [];
+      tryRun("render()", () => C.render(board));
+      await wait(500);
+      line("the board with this club: the script in the name did not run", window.xss12 ? "it ran" : "no", "no");
+    }
+  }
+  await cleanup();
+
+  /* ================= Task 5 ================= */
+  title("Task 5 – security headers on every response");
+  const r200 = await api("GET", "announcements");
+  const HEADERS = { "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store" };
+  for (const h of Object.keys(HEADERS)) line("GET announcements (200)  " + h, r200.header(h) || "missing", HEADERS[h]);
+  const r401 = await api("POST", "announcements", null, { club_id: 1, title: "x", body: "x" });
+  line("POST announcements without a token (" + r401.status + ")  X-Frame-Options", r401.header("X-Frame-Options") || "missing", "DENY");
+  const r404 = await api("GET", "no-such-route");
+  line("GET no-such-route (" + r404.status + ")  X-Content-Type-Options", r404.header("X-Content-Type-Options") || "missing", "nosniff");
+
+  print("\n" + ok + " of " + all + " checks OK\n");
+  document.title = "DONE";
+  Auth.clear();
+})();
+</script>
+</body>
+</html>

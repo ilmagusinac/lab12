@@ -1,0 +1,15 @@
+# Secrets – only config.example.php is committed
+backend/config/config.php
+
+# Composer packages – installed with "composer install"
+backend/vendor/
+
+# Log files – written by utils/Logger.php, never committed
+backend/logs/*
+!backend/logs/.gitkeep
+
+# OS / editor files
+.DS_Store
+.idea/
+.vscode/
+backend/.phpunit.cache/
